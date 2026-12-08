@@ -1,0 +1,294 @@
+// WT Round Countdown —— 战雷轮次计时器（ESP32 + SSD1306 + SoftAP 网页控制）
+//
+// 硬件：ESP32-WROOM-32D，0.96" SSD1306 I2C (0x3C, SDA=21 SCL=22)，板上 BOOT 键 (GPIO0)
+// 控制：手机连热点 WT-Countdown -> http://192.168.4.1
+//       BOOT 短按 = 开始/暂停，长按 2s = 重置计时
+// 到点：整屏上半部反色闪 3 下（没有蜂鸣器）
+// 记忆：NVS 保存时长/轮次/出击数/剩余秒数，断电恢复（运行中的恢复为暂停）
+
+#include <Arduino.h>
+#include <Wire.h>
+#include <U8g2lib.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
+
+#define PIN_BTN    0
+#define I2C_ADDR   0x3C
+#define AP_SSID    "WT-Countdown"
+
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, U8X8_PIN_NONE);
+WebServer server(80);
+Preferences prefs;
+
+// ---------- 状态 ----------
+uint32_t duration  = 900;     // 单轮秒数
+uint32_t remaining = 900;     // 暂停时的剩余秒数
+bool     running   = false;
+uint32_t deadline  = 0;       // 运行中的截止 millis()
+uint32_t roundNo   = 1;
+uint32_t sorties   = 0;
+bool     sortieCounted = false;
+
+bool     hasOled   = false;
+char     ipStr[16] = "192.168.4.1";
+uint32_t bootScreenUntil = 0;
+uint32_t flashUntil  = 0;
+uint32_t lastSave    = 0;
+uint32_t lastDraw    = 0;
+
+bool     btnDown    = false;
+uint32_t btnDownAt  = 0;
+bool     longFired  = false;
+
+// ---------- 网页 ----------
+static const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html><html><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>WT Countdown</title>
+<style>
+body{background:#0b0d12;color:#dfe5ee;font-family:system-ui,sans-serif;text-align:center;margin:0;padding:16px}
+#t{font-size:64px;font-weight:700;color:#ff3b30;margin:12px 0 4px;font-variant-numeric:tabular-nums}
+#i{color:#8d95a3;font-size:14px;margin-bottom:20px}
+.r{display:flex;gap:8px;margin:8px 0}
+button,select{flex:1;background:#1f2431;color:#dfe5ee;border:0;border-radius:8px;padding:14px 0;font-size:16px}
+button:active{background:#2d3543}
+#go{background:#cf3a2e;color:#fff}
+select{background:#12151b}
+</style></head><body>
+<div id=t>--:--</div><div id=i></div>
+<div class=r><button id=go onclick="a('toggle')">Start</button></div>
+<div class=r><button onclick="a('reset')">Reset Timer</button><button onclick="a('sortie')">Sortie +1</button></div>
+<div class=r><button onclick="a('clear')">Reset All</button></div>
+<div class=r><select id=d onchange="a('dur',this.value)"></select></div>
+<script>
+const $=id=>document.getElementById(id);
+for(let i=1;i<=60;i++){let o=document.createElement('option');o.value=i;o.textContent=i+' min';$('d').appendChild(o)}
+function p(s){$('t').textContent=s.t;$('i').textContent='Round '+s.round+' \u00b7 '+s.sorties+' sorties \u00b7 '+(s.running?'Running':'Paused');$('go').textContent=s.running?'Pause':'Start';$('d').value=s.dur}
+async function a(k,v){try{let r=await fetch('/api?action='+k+(v?'&v='+v:''));p(await r.json())}catch(e){}}
+setInterval(()=>a('state'),1000);
+a('state');
+</script></body></html>)HTML";
+
+// ---------- 计时 ----------
+static uint32_t remainNow() {
+    if (!running) return remaining;
+    uint32_t now = millis();
+    if ((int32_t)(now - deadline) >= 0) return 0;
+    return (deadline - now + 999) / 1000;   // ceil，和 Python 版一致
+}
+
+static void save() {
+    prefs.putUInt("dur", duration);
+    prefs.putUInt("rem", remainNow());
+    prefs.putUChar("run", 0);                // 恢复时一律按暂停处理
+    prefs.putUInt("rnd", roundNo);
+    prefs.putUInt("sor", sorties);
+    prefs.putUChar("cnt", sortieCounted ? 1 : 0);
+}
+
+static void toggle() {
+    if (running) {
+        remaining = remainNow();
+        running = false;
+    } else {
+        if (!sortieCounted) { sorties++; sortieCounted = true; }
+        deadline = millis() + (remaining > 0 ? remaining : duration) * 1000UL;
+        running = true;
+        lastSave = millis();
+    }
+    save();
+    Serial.printf("toggle -> %s\n", running ? "RUNNING" : "PAUSED");
+}
+
+static void resetTimer() {
+    remaining = duration;
+    if (running) deadline = millis() + duration * 1000UL;
+    save();
+    Serial.println("reset timer");
+}
+
+static void newSortie() {
+    sorties++; roundNo = 1; running = false;
+    remaining = duration; sortieCounted = true;
+    save();
+    Serial.printf("new sortie -> %lu\n", (unsigned long)sorties);
+}
+
+static void resetAll() {
+    sorties = 0; roundNo = 1; running = false;
+    remaining = duration; sortieCounted = false;
+    save();
+    Serial.println("reset all");
+}
+
+static void setDuration(uint32_t mins) {
+    if (mins < 1 || mins > 60) return;
+    duration = mins * 60;
+    // 运行中改时长：本轮按原截止时间走完，下一轮用新时长（与 Python 版一致）
+    if (!running) remaining = duration;
+    save();
+    Serial.printf("duration -> %lu min\n", (unsigned long)mins);
+}
+
+static void roundEnd() {
+    roundNo++;
+    deadline = millis() + duration * 1000UL;
+    remaining = duration;
+    flashUntil = millis() + 1200;
+    save();
+    Serial.printf("round end -> round %lu\n", (unsigned long)roundNo);
+}
+
+// ---------- 屏幕 ----------
+static void drawBoot() {
+    u8g2.setFont(u8g2_font_7x14B_tf);
+    const char* title = "WT-Countdown";
+    u8g2.drawStr((128 - u8g2.getStrWidth(title)) / 2, 16, title);
+    u8g2.setFont(u8g2_font_6x12_tf);
+    u8g2.drawStr(0, 36, "AP:");
+    u8g2.drawStr(24, 36, AP_SSID);
+    u8g2.drawStr(0, 50, "http://");
+    u8g2.drawStr(42, 50, ipStr);
+    u8g2.drawStr(0, 63, hasOled ? "" : "OLED NOT FOUND");
+}
+
+static void draw() {
+    if (!hasOled) return;
+    uint32_t now = millis();
+    u8g2.clearBuffer();
+    if (now < bootScreenUntil) {
+        drawBoot();
+    } else {
+        uint32_t rem = remainNow();
+        char t[8];
+        snprintf(t, sizeof t, "%02lu:%02lu", (unsigned long)(rem / 60), (unsigned long)(rem % 60));
+        u8g2.setFont(u8g2_font_logisoso32_tn);
+        u8g2.drawStr((128 - u8g2.getStrWidth(t)) / 2, 32, t);
+        u8g2.drawHLine(0, 37, 128);
+
+        u8g2.setFont(u8g2_font_6x12_tf);
+        char l[20], r[20];
+        snprintf(l, sizeof l, "ROUND %lu", (unsigned long)roundNo);
+        snprintf(r, sizeof r, "SORTIE %lu", (unsigned long)sorties);
+        u8g2.drawStr(0, 50, l);
+        u8g2.drawStr(128 - u8g2.getStrWidth(r), 50, r);
+
+        u8g2.drawStr(0, 63, running ? "RUNNING" : "PAUSED");
+        u8g2.drawStr(128 - u8g2.getStrWidth(ipStr), 63, ipStr);
+
+        bool flashing = flashUntil && (int32_t)(now - flashUntil) < 0 && ((now / 200) & 1);
+        bool urgent   = running && rem <= 60;
+        if (flashing || urgent) {                 // XOR 反色上半屏
+            u8g2.setDrawColor(2);
+            u8g2.drawBox(0, 0, 128, 37);
+            u8g2.setDrawColor(1);
+        }
+    }
+    u8g2.sendBuffer();
+}
+
+// ---------- HTTP ----------
+static void sendState() {
+    uint32_t rem = remainNow();
+    char t[8];
+    snprintf(t, sizeof t, "%02lu:%02lu", (unsigned long)(rem / 60), (unsigned long)(rem % 60));
+    char buf[128];
+    snprintf(buf, sizeof buf,
+             "{\"t\":\"%s\",\"running\":%s,\"round\":%lu,\"sorties\":%lu,\"dur\":%lu}",
+             t, running ? "true" : "false",
+             (unsigned long)roundNo, (unsigned long)sorties, (unsigned long)(duration / 60));
+    server.send(200, "application/json", buf);
+}
+
+static void handleApi() {
+    String act = server.arg("action");
+    if      (act == "toggle") toggle();
+    else if (act == "reset")  resetTimer();
+    else if (act == "sortie") newSortie();
+    else if (act == "clear")  resetAll();
+    else if (act == "dur")    setDuration((uint32_t)server.arg("v").toInt());
+    sendState();
+}
+
+// ---------- 按钮 ----------
+static void handleButton() {
+    bool pressed = digitalRead(PIN_BTN) == LOW;
+    uint32_t now = millis();
+    if (pressed && !btnDown) { btnDown = true; btnDownAt = now; longFired = false; }
+    if (pressed && btnDown && !longFired && now - btnDownAt >= 2000) {
+        longFired = true;
+        resetTimer();
+    }
+    if (!pressed && btnDown) {
+        btnDown = false;
+        if (!longFired && now - btnDownAt >= 30) toggle();
+    }
+}
+
+// ---------- setup / loop ----------
+void setup() {
+    Serial.begin(115200);
+    delay(200);
+    Serial.println("\n=== WT Countdown ===");
+    pinMode(PIN_BTN, INPUT_PULLUP);
+
+    // ① I2C 自检
+    Wire.begin(21, 22);
+    Serial.print("I2C scan:");
+    for (uint8_t a = 1; a < 127; a++) {
+        Wire.beginTransmission(a);
+        if (Wire.endTransmission() == 0) Serial.printf(" 0x%02X", a);
+    }
+    Serial.println();
+    Wire.beginTransmission(I2C_ADDR);
+    hasOled = (Wire.endTransmission() == 0);
+    Serial.printf("OLED 0x%02X: %s\n", I2C_ADDR, hasOled ? "OK" : "NOT FOUND");
+    if (hasOled) {
+        u8g2.setI2CAddress(I2C_ADDR << 1);
+        u8g2.setBusClock(400000);
+        u8g2.begin();
+    }
+
+    // ② 读 NVS
+    prefs.begin("wt", false);
+    uint32_t d = prefs.getUInt("dur", 900);
+    duration = (d >= 60 && d <= 3600) ? d : 900;
+    remaining = prefs.getUInt("rem", duration);
+    if (remaining > duration) remaining = duration;
+    roundNo   = prefs.getUInt("rnd", 1);
+    if (roundNo == 0) roundNo = 1;
+    sorties   = prefs.getUInt("sor", 0);
+    sortieCounted = prefs.getUChar("cnt", 0) != 0;
+    Serial.printf("NVS: dur=%lus rem=%lus round=%lu sorties=%lu\n",
+                  (unsigned long)duration, (unsigned long)remaining,
+                  (unsigned long)roundNo, (unsigned long)sorties);
+
+    // ③ SoftAP
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID);
+    IPAddress ip = WiFi.softAPIP();
+    snprintf(ipStr, sizeof ipStr, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+    MDNS.begin("wt-countdown");
+    Serial.printf("AP \"%s\"  http://%s  (mdns: wt-countdown.local)\n", AP_SSID, ipStr);
+
+    // ④ Web
+    server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", INDEX_HTML); });
+    server.on("/state", HTTP_GET, sendState);
+    server.on("/api", HTTP_GET, handleApi);
+    server.onNotFound([]() { server.send(404, "text/plain", "not found"); });
+    server.begin();
+    Serial.println("HTTP server up");
+
+    bootScreenUntil = millis() + 6000;
+    draw();
+}
+
+void loop() {
+    server.handleClient();
+    handleButton();
+
+    uint32_t now = millis();
+    if (running && (int32_t)(now - deadline) >= 0) roundEnd();
+    if (running && now - lastSave >= 60000) { lastSave = now; save(); }
+    if (now - lastDraw >= 100) { lastDraw = now; draw(); }
+}
