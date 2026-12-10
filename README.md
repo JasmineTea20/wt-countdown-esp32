@@ -52,13 +52,21 @@ ESP32-WROOM-32D + 1.8" ST7735S（BLACKTAB）+ 4 个轻触按键。
 | 键 | 功能 |
 |---|---|
 | A / B / C | 开始暂停 / 重置计时 / 出击+1 |
-| D | 背光开关，长按 2s 重置所有 |
+| D | 背光开关（松手生效），长按 2s 重置所有 |
 | 数字 + `#` | 设分钟数（`1` `5` `#` = 15 分钟） |
 | `*` | 取消输入 |
 
 固件对触摸芯片做了基线屏蔽（开机常亮位、连续按住 >15s 的位自动屏蔽，读回 0 解除）。**键盘要平放在绝缘桌面上，别手持，上电时别碰**——否则校准歪、幽灵键。
 
 完整按键说明见 `按键指南.html`（可打印）。
+
+## 中文界面
+
+屏幕文字用 `U8g2_for_Adafruit_GFX` + 文泉驿 16px 字库（`u8g2_font_wqy16_t_gb2312`，约 300KB Flash）。PlatformIO 仓库里没有这个桥接库，源码已 vendored 到 `lib/U8g2_for_Adafruit_GFX/`：
+
+- PlatformIO 版 U8g2 没有 `u8g2_fonts.h`，`lib/.../src/u8g2_fonts.h` 是自己写的 shim：只声明用到的两个字体 + 补 `U8X8_NOINLINE` / `u8x8_pgm_read` 宏
+- `U8g2_for_Adafruit_GFX.h` 里的全字体 extern 列表已裁掉（依赖 `U8G2_FONT_SECTION`），只留 wqy16/wqy12
+- 不能 include U8g2 的 `clib/u8g2.h`：它的 `_u8g2_font_info_t` / `_u8g2_font_decode_t` 与本库不兼容（fg_color 宽度等不同），会重定义报错
 
 ## 编译 / 上传
 
@@ -89,6 +97,7 @@ mDNS 名：`wt-countdown.local`。
 src/main.cpp           主固件
 src/tft_selftest.cpp   屏幕/按键自检（env: selftest）
 src/i2c_scan.cpp       I2C 扫描自检（env: i2cscan）
+lib/U8g2_for_Adafruit_GFX/  中文字体桥接库（vendored，见「中文界面」）
 platformio.ini         三个环境：esp32dev / selftest / i2cscan
 backup/                早期 OLED 版源码备份
 按键指南.html          可打印的按键说明

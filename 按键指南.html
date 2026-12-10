@@ -24,7 +24,7 @@
 </head>
 <body>
 <h1>战雷轮次计时器 · 按键指南</h1>
-<p class="sub">ESP32 + 1.8" 彩屏 + 4×4 触摸键盘 · 固件 wt-countdown（TFT 版）</p>
+<p class="sub">ESP32 + 1.8" 彩屏 + 4×4 触摸键盘 · 固件 wt-countdown（中文界面）</p>
 
 <div class="two">
 <div>
@@ -47,13 +47,13 @@
 </div>
 <table>
 <tr><th>操作</th><th>按法</th><th>屏幕提示</th></tr>
-<tr><td>开始 / 暂停</td><td class="k">A</td><td class="screen">STARTED / PAUSED</td></tr>
-<tr><td>重置计时</td><td class="k">B</td><td class="screen">TIMER RESET</td></tr>
-<tr><td>出击 +1</td><td class="k">C</td><td class="screen">SORTIE +1</td></tr>
-<tr><td>背光开关</td><td class="k">D</td><td class="screen">BACKLIGHT ON / OFF</td></tr>
-<tr><td>重置所有</td><td class="k">D 长按 2 秒</td><td class="screen">ALL RESET</td></tr>
-<tr><td>设置时长</td><td class="k">1 5 #</td><td>输入时显示 <span class="screen">SET MIN 15_</span>，确认后 <span class="screen">15 MIN SET</span></td></tr>
-<tr><td>取消输入</td><td class="k">*</td><td class="screen">CANCELLED</td></tr>
+<tr><td>开始 / 暂停</td><td class="k">A</td><td class="screen">开始 / 暂停</td></tr>
+<tr><td>重置计时</td><td class="k">B</td><td class="screen">计时已重置</td></tr>
+<tr><td>出击 +1</td><td class="k">C</td><td class="screen">出击 +1</td></tr>
+<tr><td>背光开关</td><td class="k">D</td><td class="screen">背光开 / 背光关（松手生效）</td></tr>
+<tr><td>重置所有</td><td class="k">D 长按 2 秒</td><td class="screen">全部重置</td></tr>
+<tr><td>设置时长</td><td class="k">1 5 #</td><td>输入时显示 <span class="screen">设置分钟数 15_</span>，确认后 <span class="screen">15 分钟已设置</span></td></tr>
+<tr><td>取消输入</td><td class="k">*</td><td class="screen">已取消</td></tr>
 </table>
 </div>
 
@@ -63,16 +63,16 @@
 <tr><th>元素</th><th>含义</th></tr>
 <tr><td>大数字</td><td>剩余时间。<span class="warn">白色</span>=暂停，<span class="screen">绿色</span>=运行中，<span class="warn">红色</span>=最后 60 秒</td></tr>
 <tr><td>数字下横条</td><td>剩余时间进度条，从右往左缩短</td></tr>
-<tr><td>ROUND n</td><td>本次计时为第几轮（到点自动 +1，整屏闪 3 下）</td></tr>
-<tr><td>SORTIE n</td><td>已出击次数</td></tr>
-<tr><td>底行左</td><td>RUNNING / PAUSED</td></tr>
+<tr><td>第 n 轮</td><td>本次计时为第几轮（到点自动 +1，整屏闪 3 下）</td></tr>
+<tr><td>已出击 n 次</td><td>累计出击次数</td></tr>
+<tr><td>底行左</td><td>运行中 / 已暂停</td></tr>
 <tr><td>底行右</td><td>手机网页地址 192.168.4.1</td></tr>
 <tr><td>顶部青色小字</td><td>按键动作提示，1.2 秒后消失</td></tr>
-<tr><td>开机红字 RESET</td><td>上次非正常复位的原因（掉电 / 崩溃 / 看门狗），正常开机不显示</td></tr>
+<tr><td>开机红字「上次复位」</td><td>上次非正常复位的原因（供电不足 / 程序崩溃 / 看门狗），正常开机不显示</td></tr>
 </table>
 
 <h2>手机网页</h2>
-<p>手机 WiFi 连 <b>WT-Countdown</b> → 浏览器打开 <b>192.168.4.1</b>。Start/Pause、Reset Timer、Sortie +1、Reset All、时长下拉框；页面每秒同步屏幕状态。控制期间手机离开外网，属正常。</p>
+<p>手机 WiFi 连 <b>WT-Countdown</b> → 浏览器打开 <b>192.168.4.1</b>。开始/暂停、重置计时、出击 +1、重置所有、时长下拉框（中文界面）；页面每秒同步屏幕状态。控制期间手机离开外网，属正常。</p>
 
 <h2>使用守则</h2>
 <div class="note">

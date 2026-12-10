@@ -12,9 +12,8 @@
 #include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7735.h>
+#include <U8g2_for_Adafruit_GFX.h>
 #include <Fonts/FreeSansBold24pt7b.h>
-#include <Fonts/FreeSans12pt7b.h>
-#include <Fonts/FreeSans9pt7b.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -29,6 +28,7 @@
 #define AP_SSID  "WT-Countdown"
 
 Adafruit_ST7735 tft(PIN_CS, PIN_DC, PIN_RST);
+U8G2_FOR_ADAFRUIT_GFX u8f;           // 中文字体绘制（文泉驿 16px，基线坐标）
 WebServer server(80);
 Preferences prefs;
 
@@ -68,7 +68,7 @@ static void onShort(int k) {
         case K2:             resetTimer();    break;
         case K3:             newSortie();     break;
         case K4:             backlight = !backlight; digitalWrite(PIN_BLK, backlight);
-                             showToast(backlight ? "BACKLIGHT ON" : "BACKLIGHT OFF");
+                             showToast(backlight ? "背光开" : "背光关");
                              Serial.printf("backlight %s\n", backlight ? "ON" : "OFF"); break;
     }
 }
@@ -144,15 +144,13 @@ static void onPadKey(char c) {
         entryAt = millis();
         return;
     }
-    if (c == '#') { if (entryVal >= 1) setDuration(entryVal); else showToast("NOTHING TO SET"); entryVal = -1; return; }
-    if (c == '*') { showToast(entryVal >= 0 ? "CANCELLED" : "NOTHING TO CANCEL"); entryVal = -1; return; }
+    if (c == '#') { if (entryVal >= 1) setDuration(entryVal); else showToast("没有输入数字"); entryVal = -1; return; }
+    if (c == '*') { showToast(entryVal >= 0 ? "已取消" : "没有在输入"); entryVal = -1; return; }
     switch (c) {
         case 'A': toggle();     break;
         case 'B': resetTimer(); break;
         case 'C': newSortie();  break;
-        case 'D': backlight = !backlight; digitalWrite(PIN_BLK, backlight);
-                  showToast(backlight ? "BACKLIGHT ON" : "BACKLIGHT OFF");
-                  Serial.printf("backlight %s\n", backlight ? "ON" : "OFF"); break;
+        // 'D' 的短按（背光）改在松手时触发，见 keypadPoll：按下就切的话，长按重置会顺带关灯
     }
 }
 
@@ -198,10 +196,16 @@ static void keypadPoll() {
     if (v != kpRaw) { kpRaw = v; return; }        // 去抖：连续两次读到相同才算数
     if (v != kpStable) {
         uint16_t rise = v & ~kpStable;
+        uint16_t fall = kpStable & ~v;
         kpStable = v;
         Serial.printf("[pad] raw=0x%04X rise=0x%04X\n", rawAll, rise);
         for (int i = 0; i < 16; i++) if (rise & (1u << i)) onPadKey(KP_CHARS[i]);
         if (rise & KP_BIT('D')) { dDownAt = now; dLongFired = false; }
+        if (fall & KP_BIT('D') && !dLongFired) {          // 短按 D：松手才切背光
+            backlight = !backlight; digitalWrite(PIN_BLK, backlight);
+            showToast(backlight ? "背光开" : "背光关");
+            Serial.printf("backlight %s\n", backlight ? "ON" : "OFF");
+        }
         kpSetAt = now;
     }
     // 运行中某位连续按住 >15s 也当卡死屏蔽（长按最长 2s，不可能真按 15s）
@@ -220,7 +224,7 @@ static void keypadPoll() {
 
 // ---------- 网页 ----------
 static const char INDEX_HTML[] PROGMEM = R"HTML(<!DOCTYPE html><html><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><title>WT Countdown</title>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>战雷计时</title>
 <style>
 body{background:#0b0d12;color:#dfe5ee;font-family:system-ui,sans-serif;text-align:center;margin:0;padding:16px}
 #t{font-size:64px;font-weight:700;color:#ff3b30;margin:12px 0 4px;font-variant-numeric:tabular-nums}
@@ -232,14 +236,14 @@ button:active{background:#2d3543}
 select{background:#12151b}
 </style></head><body>
 <div id=t>--:--</div><div id=i></div>
-<div class=r><button id=go onclick="a('toggle')">Start</button></div>
-<div class=r><button onclick="a('reset')">Reset Timer</button><button onclick="a('sortie')">Sortie +1</button></div>
-<div class=r><button onclick="a('clear')">Reset All</button></div>
+<div class=r><button id=go onclick="a('toggle')">开始</button></div>
+<div class=r><button onclick="a('reset')">重置计时</button><button onclick="a('sortie')">出击 +1</button></div>
+<div class=r><button onclick="a('clear')">重置所有</button></div>
 <div class=r><select id=d onchange="a('dur',this.value)"></select></div>
 <script>
 const $=id=>document.getElementById(id);
-for(let i=1;i<=60;i++){let o=document.createElement('option');o.value=i;o.textContent=i+' min';$('d').appendChild(o)}
-function p(s){$('t').textContent=s.t;$('i').textContent='Round '+s.round+' \u00b7 '+s.sorties+' sorties \u00b7 '+(s.running?'Running':'Paused');$('go').textContent=s.running?'Pause':'Start';$('d').value=s.dur}
+for(let i=1;i<=60;i++){let o=document.createElement('option');o.value=i;o.textContent=i+' 分钟';$('d').appendChild(o)}
+function p(s){$('t').textContent=s.t;$('i').textContent='Round '+s.round+' \u00b7 '+s.sorties+' sorties \u00b7 '+(s.running?'Running':'Paused');$('go').textContent=s.running?'暂停':'开始';$('d').value=s.dur}
 async function a(k,v){try{let r=await fetch('/api?action='+k+(v?'&v='+v:''));p(await r.json())}catch(e){}}
 setInterval(()=>a('state'),1000);
 a('state');
@@ -273,7 +277,7 @@ static void toggle() {
     }
     save();
     Serial.printf("toggle -> %s\n", running ? "RUNNING" : "PAUSED");
-    showToast(running ? "STARTED" : "PAUSED");
+    showToast(running ? "开始" : "暂停");
 }
 
 static void resetTimer() {
@@ -281,7 +285,7 @@ static void resetTimer() {
     if (running) deadline = millis() + duration * 1000UL;
     save();
     Serial.println("reset timer");
-    showToast("TIMER RESET");
+    showToast("计时已重置");
 }
 
 static void newSortie() {
@@ -289,7 +293,7 @@ static void newSortie() {
     remaining = duration; sortieCounted = true;
     save();
     Serial.printf("new sortie -> %lu\n", (unsigned long)sorties);
-    showToast("SORTIE +1");
+    showToast("出击 +1");
 }
 
 static void resetAll() {
@@ -297,7 +301,7 @@ static void resetAll() {
     remaining = duration; sortieCounted = false;
     save();
     Serial.println("reset all");
-    showToast("ALL RESET");
+    showToast("全部重置");
 }
 
 static void setDuration(uint32_t mins) {
@@ -307,7 +311,7 @@ static void setDuration(uint32_t mins) {
     save();
     Serial.printf("duration -> %lu min\n", (unsigned long)mins);
     static char msg[20];
-    snprintf(msg, sizeof msg, "%lu MIN SET", (unsigned long)mins);
+    snprintf(msg, sizeof msg, "%lu 分钟已设置", (unsigned long)mins);
     showToast(msg);
 }
 
@@ -328,27 +332,35 @@ static void roundEnd() {
 #define COL_URGENT ST77XX_RED
 #define COL_TRACK  0x4208
 
+// 中文绘制：文泉驿 16px（全角 16px，ASCII 半角 8px），(x, y) 是基线
+static void zh(const char* s, int x, int y, uint16_t col) {
+    u8f.setFont(u8g2_font_wqy16_t_gb2312);
+    u8f.setForegroundColor(col);
+    u8f.setCursor(x, y);
+    u8f.print(s);
+}
+static int zhW(const char* s) {
+    u8f.setFont(u8g2_font_wqy16_t_gb2312);
+    return u8f.getUTF8Width(s);
+}
+
 static void drawBoot() {
     tft.fillScreen(COL_BG);
-    tft.setFont(&FreeSans12pt7b);
-    tft.setTextColor(COL_IDLE);
-    tft.setCursor(18, 40);  tft.print("WT-Countdown");
-    tft.setFont(&FreeSans9pt7b);
-    tft.setTextColor(COL_DIM);
-    tft.setCursor(6, 68);   tft.print("AP: "); tft.print(AP_SSID);
+    zh("战雷轮次计时", (160 - zhW("战雷轮次计时")) / 2, 28, COL_IDLE);
+    char l[64];
+    snprintf(l, sizeof l, "热点 %s", AP_SSID);
+    zh(l, 6, 52, COL_DIM);
+    zh("手机浏览器打开", 6, 74, COL_DIM);
+    zh(ipStr, 6, 98, COL_RUN);
     // 非正常复位（掉电/崩溃/看门狗）直接显示在开机画面上，不用看串口
     int rr = (int)esp_reset_reason();
     if (rr != ESP_RST_POWERON && rr != ESP_RST_EXT) {
-        tft.setTextColor(COL_URGENT);
-        tft.setCursor(6, 88);
-        tft.print("RESET: ");
-        tft.print(rr == ESP_RST_BROWNOUT ? "BROWNOUT" : rr == ESP_RST_PANIC ? "PANIC" :
-                  rr == ESP_RST_WDT ? "WDT" : rr == ESP_RST_TASK_WDT ? "TASK WDT" :
-                  rr == ESP_RST_INT_WDT ? "INT WDT" : rr == ESP_RST_SW ? "SW" : "OTHER");
-        tft.print(" ("); tft.print(rr); tft.print(")");
+        const char* why = rr == ESP_RST_BROWNOUT ? "供电不足" : rr == ESP_RST_PANIC ? "程序崩溃" :
+                          (rr == ESP_RST_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_INT_WDT) ? "看门狗" :
+                          rr == ESP_RST_SW ? "软件重启" : "未知";
+        snprintf(l, sizeof l, "上次复位：%s (%d)", why, rr);
+        zh(l, 6, 122, COL_URGENT);
     }
-    tft.setTextColor(COL_RUN);
-    tft.setCursor(6, 114);  tft.print("http://"); tft.print(ipStr);
 }
 
 static uint16_t textW(const char* s) {
@@ -365,11 +377,9 @@ static bool     invNow    = false;
 
 static void drawTime(uint32_t rem, uint16_t col) {
     tft.fillRect(0, 0, 160, 58, COL_BG);
-    char t[12];
+    char t[24];
     if (entryVal >= 0) {                           // 键盘输入分钟数中
-        tft.setFont(&FreeSans9pt7b);
-        tft.setTextColor(COL_DIM);
-        tft.setCursor(6, 12); tft.print("SET MIN  #=OK  *=CANCEL");
+        zh("设置分钟数", 6, 14, COL_DIM);
         snprintf(t, sizeof t, "%d_", entryVal);
         tft.setFont(&FreeSansBold24pt7b);
         tft.setTextColor(ST77XX_CYAN);
@@ -377,12 +387,7 @@ static void drawTime(uint32_t rem, uint16_t col) {
         tft.print(t);
         return;
     }
-    if (toastOn()) {                               // 顶部小提示
-        tft.setFont(&FreeSans9pt7b);
-        tft.setTextColor(ST77XX_CYAN);
-        tft.setCursor((160 - (int)textW(toastText)) / 2, 12);
-        tft.print(toastText);
-    }
+    if (toastOn()) zh(toastText, (160 - zhW(toastText)) / 2, 14, ST77XX_CYAN);
     snprintf(t, sizeof t, "%02lu:%02lu", (unsigned long)(rem / 60), (unsigned long)(rem % 60));
     tft.setFont(&FreeSansBold24pt7b);
     tft.setTextColor(col);
@@ -397,18 +402,13 @@ static void drawTime(uint32_t rem, uint16_t col) {
 }
 
 static void drawRows() {
-    char l[24];
-    tft.setFont(&FreeSans12pt7b);
-    tft.setTextColor(COL_IDLE);
-    snprintf(l, sizeof l, "ROUND %lu", (unsigned long)roundNo);
-    tft.setCursor(6, 78);  tft.print(l);
-    snprintf(l, sizeof l, "SORTIE %lu", (unsigned long)sorties);
-    tft.setCursor(6, 100); tft.print(l);
-
-    tft.setFont(&FreeSans9pt7b);
-    tft.setTextColor(running ? COL_RUN : COL_DIM);
-    tft.setCursor(6, 120); tft.print(running ? "RUNNING" : "PAUSED");
-    // IP 用内置 5x7 字体：9pt 的 IP 宽约 95px 会和 RUNNING 叠在一起
+    char l[48];
+    snprintf(l, sizeof l, "第 %lu 轮", (unsigned long)roundNo);
+    zh(l, 6, 78, COL_IDLE);
+    snprintf(l, sizeof l, "已出击 %lu 次", (unsigned long)sorties);
+    zh(l, 6, 100, COL_IDLE);
+    zh(running ? "运行中" : "已暂停", 6, 120, running ? COL_RUN : COL_DIM);
+    // IP 用内置 5x7 字体放右下角，不挡状态
     tft.setFont();
     tft.setTextSize(1);
     tft.setTextColor(COL_DIM);
@@ -496,6 +496,7 @@ void setup() {
     hasKeypad = (Wire.endTransmission() == 0);
     Serial.printf("keypad 0x%02X: %s\n", KP_ADDR, hasKeypad ? "OK" : "NOT FOUND (pad disabled)");
     keypadBaseline();
+    u8f.begin(tft);
     tft.initR(INITR_BLACKTAB);
     tft.setSPISpeed(32000000);
     tft.setRotation(1);            // 横屏 160x128，按键在下方
