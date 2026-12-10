@@ -31,11 +31,34 @@ ESP32-WROOM-32D + 1.8" ST7735S（BLACKTAB）+ 4 个轻触按键。
 
 | 按键 | GPIO | 短按 | 长按 2s |
 |---|---|---|---|
-| K1 | 33 | 开始 / 暂停 | — |
+| K1 | 26 | 开始 / 暂停 | — |
 | K2 | 25 | 重置计时 | — |
-| K3 | 26 | 出击 +1 | — |
+| K3 | 33 | 出击 +1 | — |
 | K4 | 27 | 背光开关 | 重置全部 |
 | BOOT | 0 | 开始 / 暂停 | 重置计时 |
+
+> 屏上 K1/K3 的丝印与实际功能是反的，表中 GPIO 已按实测对调。
+
+### 4×4 触摸键盘（VK36N16I，I2C 0x65）
+
+| 键盘 | 扩展板 |
+|---|---|
+| VCC / GND | 3V3 / GND（扩展板 4 针组 `GND VCC D21 D22`） |
+| SDA / SCL | GPIO21 / GPIO22 |
+| INT | 不接（轮询） |
+
+协议：`Wire.requestFrom(0x65, 2)` 读 2 字节小端位图。位图→物理键（实测）：bit0..15 = `0 8 5 2 # 9 6 3 A B C D 1 4 7 *`。
+
+| 键 | 功能 |
+|---|---|
+| A / B / C | 开始暂停 / 重置计时 / 出击+1 |
+| D | 背光开关，长按 2s 重置所有 |
+| 数字 + `#` | 设分钟数（`1` `5` `#` = 15 分钟） |
+| `*` | 取消输入 |
+
+固件对触摸芯片做了基线屏蔽（开机常亮位、连续按住 >15s 的位自动屏蔽，读回 0 解除）。**键盘要平放在绝缘桌面上，别手持，上电时别碰**——否则校准歪、幽灵键。
+
+完整按键说明见 `按键指南.html`（可打印）。
 
 ## 编译 / 上传
 
@@ -46,6 +69,7 @@ pio run                    # 编译正式固件
 pio run -t upload          # 上传
 pio device monitor         # 串口日志 115200
 pio run -e selftest -t upload   # 彩屏/按键自检固件
+pio run -e i2cscan -t upload    # I2C 扫描（找键盘地址），结果显示在彩屏
 ```
 
 ## 网页控制
@@ -64,6 +88,8 @@ mDNS 名：`wt-countdown.local`。
 ```
 src/main.cpp           主固件
 src/tft_selftest.cpp   屏幕/按键自检（env: selftest）
-platformio.ini         两个环境：esp32dev / selftest
+src/i2c_scan.cpp       I2C 扫描自检（env: i2cscan）
+platformio.ini         三个环境：esp32dev / selftest / i2cscan
 backup/                早期 OLED 版源码备份
+按键指南.html          可打印的按键说明
 ```
